@@ -11,18 +11,39 @@ import configparser
 import os
 import pybullet as p
 import pybullet_data
-import ikpy
-import ikpy.inverse_kinematics as ik
-from ikpy.utils import geometry
-from ikpy.chain import Chain
-from ikpy.link import OriginLink,URDFLink
 import numpy as np
-import keyboard
 
-assert os.path.exists('Software\YertleUI\config.ini')
+# 'keyboard' is optional. On macOS/Linux it requires running Python as root;
+# if it is missing or unusable we degrade gracefully (see kb_is_pressed) so the
+# simulation still runs - you just won't get live arrow-key driving.
+try:
+    import keyboard
+    _KEYBOARD_AVAILABLE = True
+except Exception:
+    keyboard = None
+    _KEYBOARD_AVAILABLE = False
 
 
-filename = "Software\YertleUI\config.ini"
+def kb_is_pressed(key):
+    """Safe wrapper for keyboard.is_pressed: returns False if 'keyboard' is
+    unavailable instead of crashing the calling thread."""
+    global _KEYBOARD_AVAILABLE
+    if not _KEYBOARD_AVAILABLE:
+        return False
+    try:
+        return keyboard.is_pressed(key)
+    except Exception:
+        _KEYBOARD_AVAILABLE = False
+        return False
+
+
+# Resolve resource paths relative to this file so the app can be launched from
+# any working directory and works on macOS/Linux (not just Windows).
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.abspath(os.path.join(_SCRIPT_DIR, os.pardir, os.pardir))
+filename = os.path.join(_SCRIPT_DIR, "config.ini")
+
+assert os.path.exists(filename), "config.ini not found at " + filename
 
 
 
@@ -699,9 +720,12 @@ class GUI:
                 self.ports = serial.tools.list_ports.comports()
                 #port dropdown menu
                 self.port = tk.StringVar()
-                self.port.set(str(self.ports[0]))
+                # Guard against no serial devices being plugged in (common when you
+                # only want to run the simulation); the dropdown still builds.
+                port_names = [str(pt) for pt in self.ports] or ["(no serial ports)"]
+                self.port.set(port_names[0])
 
-                self.portsMenu = tk.OptionMenu(parentWindow, self.port, *self.ports, command = self.initComPort)
+                self.portsMenu = tk.OptionMenu(parentWindow, self.port, *port_names, command = self.initComPort)
                 self.portsMenu.config(width=15)
                 self.portsMenu.grid(row=0, column=0,sticky="nsew")
 
@@ -839,9 +863,12 @@ class YertleCommands:
 
     def startSimulation():
         app.simulation = YerltleSimulation(app)
-        simulation_thread = threading.Thread(target=app.simulation.threadFunction)
-        simulation_thread.start()
         app.simulationSensorMode = True
+        # Drive the simulation on the MAIN thread via Tk's after() scheduler.
+        # pybullet's GUI/OpenGL renderer must be used from the same thread that
+        # called p.connect(GUI); stepping it from a background thread segfaults
+        # on macOS (libGL glEnable on a thread with no GL context).
+        app.gui.mainWindow.after(0, app.simulation.tick)
 
     def resetPid():
         app.PidY.ImuPidX
@@ -931,7 +958,16 @@ class YertleUdp:
             self.UDPFromAddress = 0 # (UDP_IP, 49713)
             self.SHARED_UDP_PORT = 1234
             self.UDPServerSocket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)  # UdpY
-            self.UDPServerSocket.bind(("10.0.0.13", self.SHARED_UDP_PORT)) # Internet  # UdpY
+            # Bind to this PC's address on the robot network if it exists; otherwise
+            # fall back to all interfaces so the app still starts (e.g. when only
+            # running the simulation, before the 10.0.0.x network is configured).
+            self.LISTEN_IP = "10.0.0.13"
+            try:
+                self.UDPServerSocket.bind((self.LISTEN_IP, self.SHARED_UDP_PORT)) # Internet  # UdpY
+            except OSError:
+                print("UDP: couldn't bind to %s; falling back to 0.0.0.0 "
+                      "(robot WiFi link inactive until the 10.0.0.x network is set up)" % self.LISTEN_IP)
+                self.UDPServerSocket.bind(("0.0.0.0", self.SHARED_UDP_PORT))
             self.serverAddressPort   = (self.UDP_IP, 24321)
             self.UDPClientSocket = socket.socket(family=socket.AF_INET, type=socket.SOCK_DGRAM)
         
@@ -1168,7 +1204,7 @@ class YerltleSimulation:
         p.changeDynamics(planeId,0,rollingFriction=1000)
         self.startPos = [0, 0, 0.3]
         self.startOrientation = p.getQuaternionFromEuler([0, 0, 0])
-        self.robotID = p.loadURDF("Simulation\yertle.URDF", self.startPos, self.startOrientation, useFixedBase=False)
+        self.robotID = p.loadURDF(os.path.join(_REPO_ROOT, "Simulation", "yertle.URDF"), self.startPos, self.startOrientation, useFixedBase=False)
         p.resetDebugVisualizerCamera(0.4, 50, -35, self.startPos)
         self.rf_angles= [0 , 0, 0]
         self.lf_angles= [0 , 0, 0]
@@ -1180,21 +1216,27 @@ class YerltleSimulation:
         self.lb_footPosition= [0 , 0, 0]
         self.rb_footPosition= [0 , 0, 0]
 
-    def threadFunction(self):
+    def tick(self):
+        # Runs on the MAIN thread (scheduled via Tk after()), never a worker
+        # thread: pybullet's GUI renderer must be driven from the thread that
+        # called p.connect(GUI), or macOS segfaults in libGL.
         global rotDataY, rotDataZ
-        while True:
-            if keyboard.is_pressed('r'):
-                p.resetBasePositionAndOrientation(self.robotID, self.startPos, self.startOrientation)
-                
-            if (self.parent.simulationSensorMode == True):
-                position, orientation = p.getBasePositionAndOrientation(self.robotID)
-                rotData = p.getEulerFromQuaternion(orientation)
-                #rotData = round(rotData/math.pi*180,2)
-                rotDataY  = rotData[1]/math.pi*180
-                rotDataZ =rotData[0]/math.pi*180
-            
+        if not p.isConnected():
+            return
+        if kb_is_pressed('r'):
+            p.resetBasePositionAndOrientation(self.robotID, self.startPos, self.startOrientation)
+
+        self.SetServosSimulation()   # apply latest target angles (set by UI / gait threads)
+
+        if (self.parent.simulationSensorMode == True):
+            position, orientation = p.getBasePositionAndOrientation(self.robotID)
+            rotData = p.getEulerFromQuaternion(orientation)
+            rotDataY = rotData[1] / math.pi * 180
+            rotDataZ = rotData[0] / math.pi * 180
+
+        for _ in range(2):
             p.stepSimulation()
-            time.sleep(0.00416)
+        self.parent.gui.mainWindow.after(8, self.tick)
 
 
     def updateSVals(self):
@@ -1213,7 +1255,7 @@ class YerltleSimulation:
         self.rb_angles[0] = -app.gui.servoAngleWindow.slider10.get() 
         self.rb_angles[1] = app.gui.servoAngleWindow.slider11.get() 
         self.rb_angles[2] = app.gui.servoAngleWindow.slider12.get() -90
-        self.SetServosSimulation()
+        # target angles applied by tick() on the main thread (macOS GL-safe)
 
     def updateBodyVals(self,lf_curretPosition,rf_curretPosition,lb_curretPosition,rb_curretPosition):
 
@@ -1244,7 +1286,7 @@ class YerltleSimulation:
         self.rb_angles[1] = int(val_rb[1] / math.pi * 180) -90
         self.rb_angles[2] = int(val_rb[2] / math.pi * 180) +90
 
-        self.SetServosSimulation()
+        # target angles applied by tick() on the main thread (macOS GL-safe)
 
     def SetServosSimulation(self):
             p.setJointMotorControl2( self.robotID, 1, controlMode=p.POSITION_CONTROL,
@@ -1343,7 +1385,7 @@ class YerltleSimulation:
         self.rb_angles[1] = int(val_rb[1] / math.pi * 180) -90
         self.rb_angles[2] = int(val_rb[2] / math.pi * 180) +90
 
-        self.SetServosSimulation()
+        # target angles applied by tick() on the main thread (macOS GL-safe)
 
 class YertleController:
     def __init__(self,parent):
@@ -1351,21 +1393,26 @@ class YertleController:
 
     def threadFunction(self):
         while True:
-            if keyboard.is_pressed('up'): 
+            if not _KEYBOARD_AVAILABLE:
+                # No keyboard available (e.g. macOS without root): idle instead of
+                # constantly zeroing the Gait sliders, so they can be driven by hand.
+                time.sleep(0.2)
+                continue
+            if kb_is_pressed('up'):
                 self.parent.gui.gaitWindow.Slider1.set(30)
                 self.parent.gui.gaitWindow.Slider2.set(4)
                 self.parent.gui.gaitWindow.Slider3.set(7)
                 self.parent.gui.gaitWindow.bMoveSlider4.set(3)
-            elif keyboard.is_pressed('down'):
+            elif kb_is_pressed('down'):
                 self.parent.gui.gaitWindow.Slider1.set(30)
                 self.parent.gui.gaitWindow.Slider2.set(4)
                 self.parent.gui.gaitWindow.Slider3.set(-5)
                 self.parent.gui.gaitWindow.bMoveSlider4.set(-3)
-            elif keyboard.is_pressed('left'):
+            elif kb_is_pressed('left'):
                 self.parent.gui.gaitWindow.Slider1.set(30)
                 self.parent.gui.gaitWindow.Slider2.set(4)
                 self.parent.gui.gaitWindow.Slider4.set(-4)
-            elif keyboard.is_pressed('right'):
+            elif kb_is_pressed('right'):
                 self.parent.gui.gaitWindow.Slider1.set(30)
                 self.parent.gui.gaitWindow.Slider2.set(4)
                 self.parent.gui.gaitWindow.Slider4.set(4)

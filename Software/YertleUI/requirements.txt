@@ -1,0 +1,14 @@
+# Yertle control software / simulation dependencies (Python 3.8+)
+# Install with:  python3 -m pip install -r requirements.txt
+
+pybullet>=3.2.5      # physics simulation (the digital twin)
+pyserial>=3.5        # USB serial link to the ESP32 firmware
+simple-pid>=1.0      # balance / gait PID controller
+numpy>=1.21          # math
+
+# Optional: live keyboard driving (arrow keys to walk, 'r' to reset the sim).
+# On macOS and Linux this module requires running Python as root (sudo), and on
+# macOS also needs pyobjc. The app runs fine without it - you just won't get
+# keyboard control. Install it only if you want that:
+#   python3 -m pip install keyboard
+# keyboard>=0.13.5
