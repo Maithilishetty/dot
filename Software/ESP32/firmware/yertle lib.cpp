@@ -45,7 +45,7 @@ void ServoClass::start() {  // Start the servo driver
   if (health.servoDriverOk) {
     Serial.println("[servo] PCA9685 found at 0x40");
   } else {
-    Serial.println("[servo] PCA9685 NOT responding - check I2C wiring and 5V rail");
+    Serial.println("[servo] PCA9685 NOT responding - check SDA/SCL, GND and the board's VCC (3V3) pin");
   }
   ServoDriver.init(200);
   ServoDriver.set_hz(YERTLE_PWM_HZ);
