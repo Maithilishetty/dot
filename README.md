@@ -1,6 +1,9 @@
-![new yertle logo](https://user-images.githubusercontent.com/12387040/177182736-baa268a0-e6b8-4a5e-a758-1f791cb3d4f0.png)
+# dot
 
-# A 3D Printed Quadrupedal Robot for Locomotion Research (WIP)
+### A 3D printed quadruped robot for locomotion research (WIP)
+
+> **dot** is based on [Yertle](https://github.com/Jerome-Graves/yertle) by [Jerome Graves](https://github.com/Jerome-Graves), used under the MIT License. The mechanical design, parts list and original firmware come from Yertle; dot adds a
+> safer bring-up path, a rebuilt control app and a new walking gait. See [Credits](#credits).
 
 <p align="center" >
 <img src="https://img.shields.io/badge/c++-%2300599C.svg?style=for-the-badge&logo=c%2B%2B&logoColor=white" /> 
@@ -26,6 +29,9 @@ The robot consists of:
 <br>
 This robot was inspired by the <a href="https://grabcad.com/library/diy-quadruped-robot-1">Kangal</a>, <a href="https://spotmicroai.readthedocs.io/en/latest/">SpotMicro</a> and <a href="https://github.com/adham-elarabawy/open-quadruped">Open Quadruped</a>. The concept was to have the best parts of all designs and make it compatible with <a href="https://spotmicroai.readthedocs.io/en/latest/">SpotMicro</a> parts.
 The current cost of the robot is around £250.
+
+The design notes and photos below are from the original Yertle project - "Yertle" and "I" there refer
+to that design and its author.
 </br>
 
 
@@ -116,3 +122,33 @@ Here is another simulation example from Carter James using Unity.
 ## To Do
 
 *  ROS integration
+
+- - -
+
+## What dot changes
+
+* **Firmware bring-up over USB serial** - a command console (`?`, `v`, `w`, `s <ch> <pwm>`, ...),
+  servos unpowered at boot, a pulse-width clamp, WiFi made optional and non-blocking, and all
+  per-build settings (WiFi, servo offsets) in one file, `yertle config.h`.
+  See the [bring-up guide](Software/README.md#bring-up-over-serial).
+* **A rebuilt control app** - tabbed window, status bar, a STOP button, keyboard driving and a
+  console. Robot output starts paused, so nothing moves until you say so.
+* **A new trot gait** - diagonal pairs, arced foot swing, constant-speed stance, smooth start/stop
+  and turning on the spot.
+* **A simulator that matches the robot** - it runs a Python port of the firmware's leg maths and
+  joint limits in its own process (which also makes it work on macOS), with tests that check
+  each simulated foot lands where the robot is told to put it.
+
+Source files keep their original `yertle` names so the history stays easy to follow.
+
+## Credits
+
+* **[Yertle](https://github.com/Jerome-Graves/yertle)** by **Jerome Graves** - the robot design,
+  3D printed parts, URDF, original firmware and control software. dot is a fork of it.
+* Contributions to the original repository by Aurther-Nadeem.
+* Yertle itself draws on [Kangal](https://grabcad.com/library/diy-quadruped-robot-1),
+  [SpotMicro](https://spotmicroai.readthedocs.io/en/latest/) and
+  [Open Quadruped](https://github.com/adham-elarabawy/open-quadruped).
+
+Licensed under the MIT License - see [LICENSE](LICENSE). The original copyright notice is kept
+as the license requires.

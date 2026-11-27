@@ -1,6 +1,6 @@
-![new yertle logo](https://user-images.githubusercontent.com/12387040/177182736-baa268a0-e6b8-4a5e-a758-1f791cb3d4f0.png)
+# dot - Simulation
 
-# Simulation
+> **dot** is based on [Yertle](https://github.com/Jerome-Graves/yertle) by [Jerome Graves](https://github.com/Jerome-Graves), used under the MIT License.
 <a href=""><img src="https://img.shields.io/badge/-pyBullet-green?style=for-the-badge" /></a> 
 <a href=""><img src="https://img.shields.io/badge/-.urdf-orange?style=for-the-badge" /></a> 
 

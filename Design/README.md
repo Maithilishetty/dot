@@ -1,4 +1,7 @@
-![new yertle logo](https://user-images.githubusercontent.com/12387040/177182736-baa268a0-e6b8-4a5e-a758-1f791cb3d4f0.png)
+# dot - Design
+
+> **dot** is based on [Yertle](https://github.com/Jerome-Graves/yertle) by [Jerome Graves](https://github.com/Jerome-Graves), used under the MIT License.
+> Everything on this page - parts, BOM and assembly - is the original Yertle design, unchanged; "Yertle" and "I" below refer to it and its author.
 <p style=" display: block;margin-left: auto;margin-right: auto;text-align:center;">
 <a  href=""><img src="https://img.shields.io/badge/-.step-red?style=for-the-badge" /></a> <a href=""><img src="https://img.shields.io/badge/-.stl-yellow?style=for-the-badge" /></a> <a href=""><img src="https://img.shields.io/badge/-.iges-green?style=for-the-badge" /></a>  
 </p>
