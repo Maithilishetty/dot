@@ -1,4 +1,6 @@
-![new yertle logo](https://user-images.githubusercontent.com/12387040/177182736-baa268a0-e6b8-4a5e-a758-1f791cb3d4f0.png)
+# dot - Software
+
+> **dot** is based on [Yertle](https://github.com/Jerome-Graves/yertle) by [Jerome Graves](https://github.com/Jerome-Graves), used under the MIT License.
 <p>
 <img src="https://img.shields.io/badge/c++-%2300599C.svg?style=for-the-badge&logo=c%2B%2B&logoColor=white" /> 
 <img src="https://img.shields.io/badge/ros2-%230A0FF9.svg?style=for-the-badge&logo=ros&logoColor=white" /> 
@@ -11,6 +13,7 @@
 <p  style=" display: block;margin-left: auto;margin-right: auto;text-align:center;">
 <a href="#wifi">WiFi</a><br>
 <a href="#Robot Firmware">Firmware</a><br>
+<a href="#bring-up-over-serial">Bring-up over serial</a><br>
 <a href="#Control Software">Control Software</a><br>
 <a href="#ros">ROS</a><br>
 
@@ -26,13 +29,20 @@ There are 2 options for controlling the robot. You can run The python GUI script
 
 There are a few references to IP addresses in the code. You will have to modify them in the python and the .ino file.  I am working on making this easier.
 <br><br>
-The robot will want to connect to WiFi when it starts.
-The default login detail are: <br>
-* USSID : <b>dog-net</b>
+WiFi is **off by default** so the robot can be brought up over USB alone. Everything
+network-related lives in <b>ESP32/firmware/yertle config.h</b>:
 
-* PASSWORD: <b>dog123</b>
+```c
+#define YERTLE_ENABLE_WIFI   0          // 1 to also listen for UDP
+#define YERTLE_WIFI_SSID     "dog-net"
+#define YERTLE_WIFI_PASSWORD "dognet123"
+#define YERTLE_ROBOT_IP      10, 0, 0, 88   // this ESP32
+#define YERTLE_HOST_IP       10, 0, 0, 13   // the PC running YertleUI
+```
 
-You can change these in the <b>.ino</b> file.
+Set `YERTLE_ENABLE_WIFI` to 1 once serial works. The connection is made in the
+background and retried if it drops - the robot never waits for it, so serial stays
+usable whether or not the access point is up.
 <br><br>
 
 </p>
@@ -49,25 +59,146 @@ One task deals with WiFi and serial communication, while the other deals with I2
 
 <br>
 
-# Control Software
-This was written in <b>Python3</b> and uses the <b>tkinter</b> library to generate a GUI to control the robot. It connects to the robot through either <b>Wifi</b> or <b>serial</b> communication. The robot sends sensor information and the control software generates the feet's position and sends it back to the robot in real-time.
+# Bring-up over serial
 
-![image](https://user-images.githubusercontent.com/12387040/178509729-ef203f87-d7fb-4c72-958f-4f88137b29f7.png)
+Do this before the legs go on. Nothing here needs WiFi.
 
-## Configuring IMU
+### 1. Flash
 
-The IMU needs to be initially calibrated. These settings are saved in an <b>.ini</b> and reused when the robot is restarted.
+Open `ESP32/firmware/firmware.ino` in the Arduino IDE (board: **ESP32 Dev Module**), or
+from the command line:
+
+```
+arduino-cli compile --fqbn esp32:esp32:esp32 Software/ESP32/firmware
+arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/cu.usbserial-XXXX Software/ESP32/firmware
+```
+
+Requires the `esp32` core plus the `FaBo_PWM_PCA9685` and `MPU9250` libraries.
+
+### 2. Open a console
+
+115200 baud, newline line-ending. Any terminal works - the Arduino Serial Monitor,
+`screen /dev/cu.usbserial-XXXX 115200`, or the terminal pane in YertleUI.
+
+You should see a banner and a status dump within a second of reset. If the banner
+never appears, the board is not running - it is not a comms problem.
+
+### 3. Check the hardware
+
+| command | what it does |
+|---|---|
+| `?` | list every command |
+| `v` | status: PCA9685, IMU, WiFi, current angles, uptime |
+| `w` | scan the I2C bus |
+
+`w` should report **0x40** (the PCA9685) and **0x68** (the MPU9250). If 0x40 is missing,
+stop and fix the wiring - SDA/SCL, a common ground, and the servo driver's own logic
+supply. Nothing else will work until it answers.
+
+### 4. Zero the servos
+
+**The offsets shipped in `yertle config.h` are the original author's and will not suit
+another build.** Get them right with the legs detached, one servo at a time.
+
+The board boots with every channel unpowered (`YERTLE_START_IN_DEFAULT_POSE 0`), so
+nothing moves until you ask it to.
+
+For each of the twelve channels:
+
+1. Command the zero angle: `s <channel> 1200`. 1200 counts is what an angle of 0 deg
+   maps to, in both servo directions.
+2. Nudge until the horn sits at its true mechanical zero: `s <channel> 1240`,
+   `s <channel> 1180`, and so on. The clamp keeps you inside 250..2150 counts.
+3. Note the value that looks square. The offset for that joint is **that value minus
+   1200**.
+
+Channel map:
+
+| joint | lf | rf | lb | rb |
+|---|---|---|---|---|
+| theta1 (shoulder) | 15 | 14 | 13 | 12 |
+| theta2 (femur)    | 11 | 10 |  9 |  8 |
+| theta3 (tibia)    |  7 |  6 |  5 |  4 |
+
+Write the twelve results into `YERTLE_OFFSET_*` in `yertle config.h` and reflash. Then
+`d` should square all twelve joints up at once. `p` prints the live PWM of every
+channel, and `k` cuts all pulses if something looks wrong.
+
+> At 200 Hz one count is about 1.22 us, so 1200 counts is a ~1.46 ms pulse and the
+> 250..2150 clamp is roughly 0.30..2.62 ms.
+
+### 5. Then the legs
+
+Only after `d` looks right on a bare frame. Bolt the legs on, keep the robot held off
+the ground, and try `f` / the YertleUI foot-position sliders before letting it take its
+own weight.
+
+### 6. Then WiFi
+
+Set `YERTLE_ENABLE_WIFI` to 1, reflash, and watch for the `[comms] WiFi up` line. The
+robot only sends UDP telemetry once it is actually connected.
+
+
 - - -
+
 <br>
+
+# Control Software
+YertleUI is the robot's brain. It generates the walk, the body pose and the balance
+correction, and streams foot positions (`f` commands) to the ESP32 over USB serial or
+WiFi. A PyBullet simulator runs the exact same leg maths, so you can try everything
+before the real legs move.
+
+```
+cd Software/YertleUI
+python3 -m pip install -r requirements.txt
+python3 YertleUI.py
+```
+
+### Top bar
+| control | what it does |
+|---|---|
+| Serial ▾ / ↻ / Connect | pick the ESP32's USB port and connect |
+| Start simulator | opens the 3D digital twin in its own window |
+| Send to robot | **off at start.** Nothing goes to the robot until you tick it. The simulator always follows the controls, so you can preview first |
+| STOP (Esc) | halts walking, cuts every servo (`k`) and pauses robot output |
+
+### Tabs
+| tab | use it to |
+|---|---|
+| Drive | walk: hold the pad buttons or use **W/S** forward/back, **A/D** turn, **Q/E** side-step, **Space** stand. Gait sliders set step height, stride, turn and step rate |
+| Body | shift and tilt the body; applied live, also while walking |
+| Balance | PID that tilts the body against the IMU's roll and pitch (uses the simulator's IMU when it is running) |
+| Feet | place each foot directly (cm from its shoulder) |
+| Servos | set joint angles directly, read PWM, default pose, servos off |
+| IMU | calibrate, and re-send the saved calibration after every robot restart |
+| Console | the log, plus a box for any firmware command (`v`, `w`, `s 15 1200`, ...) |
+
+Walking runs on the Drive, Body, Balance, IMU and Console tabs. The Feet and Servos
+tabs pause it and send only when you move a slider, so switching tabs never makes the
+robot jump. Gait settings, balance gains and the IMU calibration are kept in
+`config.ini`.
+
+### Code layout
+| file | contents |
+|---|---|
+| `YertleUI.py` | the window and the 50 Hz control loop (all on the Tk main thread) |
+| `kinematics.py` | Python port of the firmware IK and joint limits, body-pose maths |
+| `gait.py` | trot gait: diagonal pairs, arced swing, constant-speed stance, turning |
+| `links.py` | serial, WiFi (UDP) and simulator connections, each with its own reader thread |
+| `sim_process.py` | the PyBullet simulator, run as a separate process (needed on macOS) |
+| `test_kinematics.py` | `python3 -m unittest -v test_kinematics` - IK, gait and simulator tests |
+
+If you change the IK or joint limits in the firmware, change `kinematics.py` to match.
+The tests check that the simulator puts each foot exactly where it is told to.
 
 ## Zeroing servos
-You can use this GUI to Zero servos before fully constructing robot.
-* Use the servo control tab bo visual center servos 
-* Press the Get PWM button to get the current PWM values and use these in <b>.ino</b> file to set <b>servo offsets</b>.
-    
+Use the **Console** tab: `s <channel> 1200` and nudge the value, as described in
+<a href="#bring-up-over-serial">Bring-up over serial</a>. **Servos → Read PWM** prints the
+live values.
 
+- - -
 <br>
-
 
 # ROS
 (python)

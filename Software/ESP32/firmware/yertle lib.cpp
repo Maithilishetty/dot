@@ -1,5 +1,6 @@
 #include <Wire.h>
 #include "yertle lib.h"
+#include "yertle config.h"
 #include <Arduino.h>
 #include <FaBoPWM_PCA9685.h>
 #include "WiFi.h"
@@ -21,23 +22,18 @@ ImuConfig imuConfig;
 ImuData imuData;
 
 Flags flag;
+Health health;
 String InputDataString;
 
 
-/// WIfi  Variables , change if necessary!
-const char* ssid = "dog-net";
-const char* password = "dognet123";
+/// Network settings all live in "yertle config.h".
+const char* ssid = YERTLE_WIFI_SSID;
+const char* password = YERTLE_WIFI_PASSWORD;
 
-unsigned int localUdpPort = 1234;  //  port to listen on
-
-IPAddress local_IP(10, 0, 0, 88);
-
-// Set your Gateway IP address
-IPAddress gateway(10, 0, 0, 1);
-
-
-
-
+IPAddress local_IP(YERTLE_ROBOT_IP);
+IPAddress host_IP(YERTLE_HOST_IP);
+IPAddress gateway(YERTLE_GATEWAY_IP);
+IPAddress subnet(YERTLE_SUBNET);
 
 
 ServoClass::ServoClass() {
@@ -45,16 +41,25 @@ ServoClass::ServoClass() {
 }
 
 void ServoClass::start() {  // Start the servo driver
-  if (ServoDriver.begin()) {
-    ServoDriver.init(200);
-    //Serial.println("  Configured FaBo ServoDriver I2C Brick");  // <--  bug with laptop library (int casting to byte?)
+  health.servoDriverOk = ServoDriver.begin();
+  if (health.servoDriverOk) {
+    Serial.println("[servo] PCA9685 found at 0x40");
   } else {
-    //Serial.println("  FaBo 9Axis I2C Brick failed.");
+    Serial.println("[servo] PCA9685 NOT responding - check I2C wiring and 5V rail");
   }
-  ServoDriver.set_hz(200);  // <--  bug with laptop library (int casting to byte?)
-  //flag.killServosFlag = true;
-  
+  ServoDriver.init(200);
+  ServoDriver.set_hz(YERTLE_PWM_HZ);
+
+  // Park every channel before anything else. init() leaves a stray short pulse
+  // on the outputs, and the offsets may not be right for this build yet.
+  killServos();
+
+#if YERTLE_START_IN_DEFAULT_POSE
+  Serial.println("[servo] moving to default pose");
   flag.newPoseCartesianFlag = true;
+#else
+  Serial.println("[servo] idle at boot - send 'd' or 'f' to drive the legs");
+#endif
 }
 
 /// set robot to pose
@@ -76,9 +81,8 @@ void ServoClass::moveToPose() {
 
 // Convert float angle to pwm, needs the forward direction of the servo.
 int ServoClass::angleToPWM(bool direction, float input) {
-  if (direction == true) return map(input, -90, 90, 400, 2000);
-  else if (direction == false)
-    return map(input, -90, 90, 2000, 400);
+  if (direction) return map(input, -90, 90, 400, 2000);
+  return map(input, -90, 90, 2000, 400);
 };
 
 // Keeps angle between upper and lower limits.
@@ -90,10 +94,46 @@ float ServoClass::filterLimits(float inputValue, float lowerLimit, float upperLi
     return inputValue;
 };
 
+// Keep a pulse width inside something a servo can survive. A wrong offset can
+// otherwise drive the sum negative, wrap the unsigned register and command a
+// wild angle. 0 passes through untouched - it means "no pulse".
+uint16_t ServoClass::clampPWM(long pwm) {
+  if (pwm == 0) return 0;
+  if (pwm < YERTLE_PWM_MIN) return YERTLE_PWM_MIN;
+  if (pwm > YERTLE_PWM_MAX) return YERTLE_PWM_MAX;
+  return (uint16_t)pwm;
+}
+
 // Set servo angle.
 void ServoClass::setAngle(int id, float angle, bool direction, float lowerLimit, float upperLimit, float offset) {
 
-  ServoDriver.set_channel_value(id, int(offset) + angleToPWM(direction, +filterLimits(angle, lowerLimit, upperLimit)));
+  ServoDriver.set_channel_value(id, clampPWM((long)offset + angleToPWM(direction, +filterLimits(angle, lowerLimit, upperLimit))));
+}
+
+// Drive one channel straight to a pulse width, bypassing IK, limits and
+// offsets. This is how the servos get zeroed before the legs go on.
+void ServoClass::setChannelRaw(int channel, int pwm) {
+  if (channel < 0 || channel > 15) {
+    Serial.println("[servo] channel out of range (0-15)");
+    return;
+  }
+  uint16_t value = clampPWM(pwm);
+  ServoDriver.set_channel_value(channel, value);
+  Serial.println("[servo] channel " + String(channel) + " = " + String(value));
+}
+
+// Report every device answering on the I2C bus.
+void ServoClass::scanI2C() {
+  int found = 0;
+  Serial.println("[i2c] scanning...");
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.println("[i2c]   device at 0x" + String(addr, HEX));
+      found++;
+    }
+  }
+  Serial.println("[i2c] " + String(found) + " device(s). Expect 0x40 (PCA9685) and 0x68 (MPU9250).");
 }
 
 // Disable servos. <- not working
@@ -111,7 +151,9 @@ void ServoClass::killServos() {
   ServoDriver.set_channel_value(servoId.rb_theta2, 0);
   ServoDriver.set_channel_value(servoId.rb_theta3, 0);
 }
-// Send currnet postion PWM data through serial com port (used or zeroing servos).
+// Send current position PWM data over serial (used when zeroing servos).
+// The "PWM values:" prefix and the ordering are what YertleUI expects; the
+// trailing newline is what lets its reader thread pick the line up at all.
 void ServoClass::sendPWMData() {
   String val[12];
   val[0] = ServoDriver.get_channel_value(servoId.lf_theta1);
@@ -126,7 +168,8 @@ void ServoClass::sendPWMData() {
   val[9] = ServoDriver.get_channel_value(servoId.rb_theta1);
   val[10] = ServoDriver.get_channel_value(servoId.rb_theta2);
   val[11] = ServoDriver.get_channel_value(servoId.rb_theta3);
-  Serial.print("PWM values: " + val[0] + " " + val[1] + " " + val[2] + " " + val[3] + " " + val[4] + " " + val[5] + " " + val[6] + " " + val[7] + " " + val[8] + " " + val[9] + " " + val[10] + " " + val[11]);
+  Serial.println("PWM values: " + val[0] + " " + val[1] + " " + val[2] + " " + val[3] + " " + val[4] + " " + val[5] + " " + val[6] + " " + val[7] + " " + val[8] + " " + val[9] + " " + val[10] + " " + val[11]);
+  Serial.println("[servo] order: lf1 lf2 lf3 rf1 rf2 rf3 lb1 lb2 lb3 rb1 rb2 rb3");
 }
 
 //Update fuctions for servos
@@ -148,6 +191,14 @@ void ServoClass::tick() {
   if (flag.sendPWMDataFlag) {
     sendPWMData();
     flag.sendPWMDataFlag = false;
+  }
+  if (flag.setRawPWMFlag) {
+    setChannelRaw(flag.rawPWMChannel, flag.rawPWMValue);
+    flag.setRawPWMFlag = false;
+  }
+  if (flag.scanI2CFlag) {
+    scanI2C();
+    flag.scanI2CFlag = false;
   }
 }
 
@@ -193,75 +244,158 @@ void ServoClass::solveIk() {
 int ServoClass::sgn(float x) {
   if (x < 0) { return -1; }
   if (x > 0) { return 1; }
-  if (x == 0) { return 0; }
+  return 0;
 }
 
 
 CommClass::CommClass() {}
 
-//Initialisation of Com Class (wifi)
-void CommClass::start() {
-  IPAddress subnet(255, 255, 0, 0);
-  IPAddress primaryDNS(8, 8, 8, 8);    //optional
-  IPAddress secondaryDNS(8, 8, 4, 4);  //optional
+void CommClass::printBanner() {
+  Serial.println();
+  Serial.println("=====================================");
+  Serial.println(" dot quadruped - ESP32 firmware");
+  Serial.println(" based on Yertle by Jerome Graves");
+  Serial.println(" serial console ready @ " + String(YERTLE_SERIAL_BAUD));
+  Serial.println(" type ? for the command list");
+  Serial.println("=====================================");
+}
 
+void CommClass::printHelp() {
+  Serial.println("[help] commands (one per line):");
+  Serial.println("  ?              this list");
+  Serial.println("  v              status - hardware, WiFi, pose");
+  Serial.println("  w              scan the I2C bus");
+  Serial.println("  s <ch> <pwm>   drive one PCA9685 channel directly (zeroing)");
+  Serial.println("  p              print the current PWM of all 12 servos");
+  Serial.println("  k              cut all servo pulses");
+  Serial.println("  d              go to the default (all-zero) joint angles");
+  Serial.println("  a <12 angles>  set joint angles, deg: lf1 lf2 lf3 rf1 .. rb3");
+  Serial.println("  f <12 coords>  set foot positions, cm: lf_x lf_y lf_z rf_x .. rb_z");
+  Serial.println("  i              print one IMU reading");
+  Serial.println("  c              calibrate the IMU (holds still, then figure-8)");
+  Serial.println("  C <12 values>  load IMU bias/scale");
+  Serial.println("[help] channels: lf1=15 lf2=11 lf3=7  rf1=14 rf2=10 rf3=6");
+  Serial.println("[help]           lb1=13 lb2=9  lb3=5  rb1=12 rb2=8  rb3=4");
+}
+
+void CommClass::printStatus() {
+  Serial.println("[status] PCA9685 : " + String(health.servoDriverOk ? "ok" : "NOT FOUND"));
+  Serial.println("[status] MPU9250 : " + String(health.imuOk ? "ok" : (YERTLE_ENABLE_IMU ? "NOT FOUND" : "disabled")));
+#if YERTLE_ENABLE_WIFI
+  Serial.println("[status] WiFi    : " + String(health.wifiOk ? WiFi.localIP().toString() : "connecting to " + String(ssid)));
+#else
+  Serial.println("[status] WiFi    : disabled (YERTLE_ENABLE_WIFI 0)");
+#endif
+  Serial.println("[status] pwm     : " + String(YERTLE_PWM_HZ) + " Hz, clamp " + String(YERTLE_PWM_MIN) + ".." + String(YERTLE_PWM_MAX) + " counts");
+  Serial.println("[status] angles  : " + String(currentPoseAngle.lf_theta1) + " " + String(currentPoseAngle.lf_theta2) + " " + String(currentPoseAngle.lf_theta3) + " " + String(currentPoseAngle.rf_theta1) + " " + String(currentPoseAngle.rf_theta2) + " " + String(currentPoseAngle.rf_theta3) + " " + String(currentPoseAngle.lb_theta1) + " " + String(currentPoseAngle.lb_theta2) + " " + String(currentPoseAngle.lb_theta3) + " " + String(currentPoseAngle.rb_theta1) + " " + String(currentPoseAngle.rb_theta2) + " " + String(currentPoseAngle.rb_theta3));
+  Serial.println("[status] uptime  : " + String(millis() / 1000) + " s");
+}
+
+// Kick off an association attempt. Never waits for the result - serial has to
+// stay usable whether or not there is an access point in the room.
+void CommClass::beginWiFi() {
+  lastWiFiAttempt = millis();
   WiFi.mode(WIFI_STA);
+#if YERTLE_USE_STATIC_IP
+  IPAddress primaryDNS(8, 8, 8, 8);
+  IPAddress secondaryDNS(8, 8, 4, 4);
+  if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
+    Serial.println("[comms] static IP config failed, falling back to DHCP");
+  }
+#endif
   WiFi.begin(ssid, password);
   WiFi.setSleep(false);
+  Serial.println("[comms] WiFi associating with " + String(ssid) + " in the background");
+}
 
-  Serial.println("");
+// Called every loop: opens the sockets on the rising edge of a connection and
+// retries a dropped one, without ever blocking.
+void CommClass::serviceWiFi() {
+  bool up = (WiFi.status() == WL_CONNECTED);
 
-  if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
-    Serial.println("STA Failed to configure");
+  if (up && !health.wifiOk) {
+    health.wifiOk = true;
+    Serial.println("[comms] WiFi up, IP " + WiFi.localIP().toString());
+    udpClient.connect(host_IP, YERTLE_UDP_TX_PORT);
+    if (udpServer.listen(YERTLE_UDP_RX_PORT)) {
+      udpServer.onPacket([](AsyncUDPPacket packet) {
+        InputDataString = String((const char*)packet.data(), packet.length());
+        flag.gotUdpDataFlag = true;
+      });
+      Serial.println("[comms] UDP listening on " + String(YERTLE_UDP_RX_PORT));
+    }
+  } else if (!up && health.wifiOk) {
+    health.wifiOk = false;
+    Serial.println("[comms] WiFi lost");
+  } else if (!up && (millis() - lastWiFiAttempt > YERTLE_WIFI_RETRY_MS)) {
+    beginWiFi();
   }
-  // Wait for connection
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println(WiFi.localIP());
+}
 
-  udpClient.connect(IPAddress(10, 0, 0, 13), 1234);
-  if (udpServer.listen(24321)) {
-    udpServer.onPacket([](AsyncUDPPacket packet) {
-      InputDataString = (char*)packet.data();
-      flag.gotUdpDataFlag = true;
-    });
+//Initialisation of Com Class
+void CommClass::start() {
+  printBanner();
+#if YERTLE_ENABLE_WIFI
+  beginWiFi();
+#else
+  Serial.println("[comms] WiFi disabled - serial only");
+#endif
+  printStatus();
+}
+
+// Accumulate serial bytes until a newline, then act. Non-blocking, and
+// tolerant of a command arriving split across several reads - which is what
+// Serial.readString() with a 10 ms timeout used to get wrong.
+void CommClass::readSerialLine() {
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (serialLine.length() > 0) {
+        flag.gotSerialDataFlag = true;
+        DecodeInputString(serialLine);
+        serialLine = "";
+      }
+    } else if (serialLine.length() < 200) {
+      serialLine += c;
+    }
   }
 }
 
 // Uppate loop of commclass
 void CommClass::listen() {
+#if YERTLE_ENABLE_WIFI
+  serviceWiFi();
+#endif
 
+  readSerialLine();
 
   if (flag.gotUdpDataFlag) {
     DecodeInputString(InputDataString);
     flag.gotUdpDataFlag = false;
   }
-  if (flag.sendConfigDataFlag){
-  udpClient.print("c " +String(imuConfig.magXbias ) + " " + 
-                        String(imuConfig.magYbias ) + " " +
-                        String(imuConfig.magZbias ) + " " +
-                        String(imuConfig.rotXbias ) + " " +
-                        String(imuConfig.rotYbias ) + " " +
-                        String(imuConfig.rotZbias ) + " " +
-                        String(imuConfig.accXbias ) + " " +
-                        String(imuConfig.accYbias ) + " " +
-                        String(imuConfig.accZbias ) + " " +
-                        String(imuConfig.magXscale) + " " +
-                        String(imuConfig.magYscale) + " " +
-                        String(imuConfig.magZscale) +" ewq");
-  flag.sendConfigDataFlag = false;
-  }
-  if(Serial.available()) {
-    InputDataString = Serial.readString();
-    DecodeInputString(InputDataString);
-  
-  }
-  
-  udpClient.print("m " + String(imuData.magX) + " " + String(imuData.magY) + " " + String(imuData.magZ) + " ewq");
-  udpClient.print("r " + String(imuData.rotX) + " " + String(imuData.rotY) + " " + String(imuData.rotZ) + " ewq");
 
+  if (flag.sendIMUDataFlag) {
+    Serial.println("[imu] rot xyz: " + String(imuData.rotX) + " " + String(imuData.rotY) + " " + String(imuData.rotZ) + "   mag xyz: " + String(imuData.magX) + " " + String(imuData.magY) + " " + String(imuData.magZ));
+    flag.sendIMUDataFlag = false;
+  }
+
+  if (flag.sendConfigDataFlag) {
+    String configLine = "c " + String(imuConfig.magXbias) + " " + String(imuConfig.magYbias) + " " + String(imuConfig.magZbias) + " " + String(imuConfig.rotXbias) + " " + String(imuConfig.rotYbias) + " " + String(imuConfig.rotZbias) + " " + String(imuConfig.accXbias) + " " + String(imuConfig.accYbias) + " " + String(imuConfig.accZbias) + " " + String(imuConfig.magXscale) + " " + String(imuConfig.magYscale) + " " + String(imuConfig.magZscale) + " ewq";
+    Serial.println(configLine);
+    if (health.wifiOk) udpClient.print(configLine);
+    flag.sendConfigDataFlag = false;
+  }
+
+  // Telemetry only goes out once there is somewhere to send it. YertleUI stops
+  // sending while it has unread serial bytes, so this never streams to serial
+  // unless it is explicitly asked for.
+  if (health.wifiOk) {
+    udpClient.print("m " + String(imuData.magX) + " " + String(imuData.magY) + " " + String(imuData.magZ) + " ewq");
+    udpClient.print("r " + String(imuData.rotX) + " " + String(imuData.rotY) + " " + String(imuData.rotZ) + " ewq");
+  }
+#if YERTLE_SERIAL_STREAM_IMU
+  Serial.println("r " + String(imuData.rotX) + " " + String(imuData.rotY) + " " + String(imuData.rotZ) + " ewq");
+#endif
 }
 
 
@@ -317,6 +451,28 @@ void CommClass::DecodeInputString(String InputString) {
   }
   if (InputString.charAt(0) == 'i') {
     flag.getIMUDataFlag = true;
+    flag.sendIMUDataFlag = true;
+  }
+  if (InputString.charAt(0) == '?' || InputString.charAt(0) == 'h') {
+    printHelp();
+  }
+  if (InputString.charAt(0) == 'v') {
+    printStatus();
+  }
+  if (InputString.charAt(0) == 'w') {
+    flag.scanI2CFlag = true;
+  }
+  // s <channel> <pwm> - drive one channel directly, for zeroing servos.
+  if (InputString.charAt(0) == 's') {
+    String chToken = parseString(InputString, ' ', 1);
+    String pwmToken = parseString(InputString, ' ', 2);
+    if (chToken.length() == 0 || pwmToken.length() == 0) {
+      Serial.println("[servo] usage: s <channel 0-15> <pwm counts, 0 = off>");
+    } else {
+      flag.rawPWMChannel = chToken.toInt();
+      flag.rawPWMValue = pwmToken.toInt();
+      flag.setRawPWMFlag = true;
+    }
   }
   if (InputString.charAt(0) == 'p') {
     flag.sendPWMDataFlag = true;
@@ -338,7 +494,8 @@ void CommClass::DecodeInputString(String InputString) {
     imuConfig.magYscale = parseString(InputString, ' ', 11).toFloat();
     imuConfig.magZscale = parseString(InputString, ' ', 12).toFloat();
     flag.updateIMUConfigFlag = true;
-    udpClient.print("--modifed IMU config");
+    Serial.println("[imu] config updated");
+    if (health.wifiOk) udpClient.print("--modifed IMU config");
   }
 }
 
@@ -362,9 +519,18 @@ String CommClass::parseString(String data, char separator, int index) {
 SensorClass::SensorClass() {}
 
 void SensorClass::start() {
+#if YERTLE_ENABLE_IMU
   mpu.setMagneticDeclination(30);
-  mpu.setup(0x68);
+  health.imuOk = mpu.setup(0x68);
+  if (health.imuOk) {
+    Serial.println("[imu] MPU9250 found at 0x68");
+  } else {
+    Serial.println("[imu] MPU9250 NOT responding - continuing without it");
+  }
   delay(2000);
+#else
+  Serial.println("[imu] disabled (YERTLE_ENABLE_IMU 0)");
+#endif
 }
 
 // Calibrate IMU for GYRO.
@@ -384,6 +550,8 @@ void SensorClass::calibrateMag() {
 }
 
 void SensorClass::tick() {
+
+  if (!health.imuOk) return;  // nothing on the bus - don't stall the servo loop
 
   if (mpu.update()) {
         imuData.rotX = mpu.getYaw();

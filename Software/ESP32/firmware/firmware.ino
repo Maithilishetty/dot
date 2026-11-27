@@ -1,11 +1,13 @@
 /*
-* Yertle Quadruped Robot - Firmware for EPS32
+* dot Quadruped Robot - Firmware for ESP32
+* Based on Yertle (https://github.com/Jerome-Graves/yertle)
 * 
 * Written by Jerome Graves
 * 2022
 * Jeromegraves.com    
 */
 #include "yertle lib.h"
+#include "yertle config.h"
 #include <Wire.h>
 
 TaskHandle_t Task1;
@@ -21,11 +23,13 @@ const TickType_t hardwareDelay = 10 / portTICK_PERIOD_MS;
 const TickType_t commDelay = 10 / portTICK_PERIOD_MS;
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(YERTLE_SERIAL_BAUD);
   Serial.setTimeout(10);
-  
-  Wire.setClock(1000000);
+  delay(200);  // let a USB serial console attach before the banner goes out
+
+  // begin() first: the ESP32 core resets the bus clock inside it.
   Wire.begin();
+  Wire.setClock(YERTLE_I2C_HZ);
   delay(500);
 
   xTaskCreatePinnedToCore(hardwareTask, "Task1",5000,NULL,2, &Task1,1);

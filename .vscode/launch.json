@@ -1,0 +1,26 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "YertleUI",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/Software/YertleUI/YertleUI.py",
+            "cwd": "${workspaceFolder}/Software/YertleUI",
+            "python": "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3",
+            "console": "integratedTerminal",
+            "subProcess": false,
+            "justMyCode": true
+        },
+        {
+            "name": "YertleUI tests",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "unittest",
+            "args": ["-v", "test_kinematics"],
+            "cwd": "${workspaceFolder}/Software/YertleUI",
+            "python": "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3",
+            "console": "integratedTerminal"
+        }
+    ]
+}

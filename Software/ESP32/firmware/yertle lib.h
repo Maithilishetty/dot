@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <FaBoPWM_PCA9685.h>
 #include <string>
+#include "yertle config.h"
 
 extern struct PoseAngle {
   float lf_theta1 = 0.0;
@@ -18,7 +19,7 @@ extern struct PoseAngle {
   float rb_theta1 = 0.0;
   float rb_theta2 = 0.0;
   float rb_theta3 = 0.0;
-} defalutPoseAngle, currentPoseAngle;
+} defaultPoseAngle, currentPoseAngle;
 
 extern struct ImuData {
   float magX = 0.0;
@@ -64,17 +65,30 @@ extern struct PoseCartesian {  // Data type for cartesian pose xyz.
 } defalutPoseCartesian, poseCartesian;
 
 extern struct Flags{
-  bool newPoseAngleFlag = false ;
-  bool newPoseCartesianFlag = false;
-  bool killServosFlag = false;
-  bool getIMUDataFlag = false;
-  bool sendPWMDataFlag = false;
-  bool gotSerialDataFlag = false;
-  bool gotUdpDataFlag = false;
-  bool configMagnetFlag = false;
-  bool sendConfigDataFlag = false;
-  bool updateIMUConfigFlag = false;
-} flags;
+  volatile bool newPoseAngleFlag = false ;
+  volatile bool newPoseCartesianFlag = false;
+  volatile bool killServosFlag = false;
+  volatile bool getIMUDataFlag = false;
+  volatile bool sendPWMDataFlag = false;
+  volatile bool gotSerialDataFlag = false;
+  volatile bool gotUdpDataFlag = false;
+  volatile bool configMagnetFlag = false;
+  volatile bool sendConfigDataFlag = false;
+  volatile bool updateIMUConfigFlag = false;
+  // Bring-up helpers, driven from the serial console.
+  volatile bool setRawPWMFlag = false;
+  volatile int rawPWMChannel = -1;
+  volatile int rawPWMValue = 0;
+  volatile bool scanI2CFlag = false;
+  volatile bool sendIMUDataFlag = false;
+} flag;
+
+// Which hardware actually answered at boot. Reported by the 'v' command.
+extern struct Health {
+  volatile bool servoDriverOk = false;
+  volatile bool imuOk = false;
+  volatile bool wifiOk = false;
+} health;
 
 //extern String InputDataString;
 
@@ -86,6 +100,9 @@ public:
   void moveToPose();
   void solveIk();
 private:
+  void setChannelRaw(int channel, int pwm);
+  void scanI2C();
+  uint16_t clampPWM(long pwm);
   void Ik(float deltaX, float deltaY, float deltaZ, float& theta1, float& theta2, float& theta3);
   int sgn(float x);
   void sendPWMData();
@@ -142,22 +159,23 @@ private:
 
   } defaultDirection;
 
+  // Per-build zero offsets - edit these in "yertle config.h", not here.
   struct ServoOffsets {
-    float lf_theta1 = -62;
-    float lf_theta2 = 9;
-    float lf_theta3 = 0;
+    float lf_theta1 = YERTLE_OFFSET_LF_THETA1;
+    float lf_theta2 = YERTLE_OFFSET_LF_THETA2;
+    float lf_theta3 = YERTLE_OFFSET_LF_THETA3;
 
-    float rf_theta1 = 17;
-    float rf_theta2 = -144;
-    float rf_theta3 = 0;
+    float rf_theta1 = YERTLE_OFFSET_RF_THETA1;
+    float rf_theta2 = YERTLE_OFFSET_RF_THETA2;
+    float rf_theta3 = YERTLE_OFFSET_RF_THETA3;
 
-    float lb_theta1 = -45;
-    float lb_theta2 = -88;
-    float lb_theta3 = 66;
+    float lb_theta1 = YERTLE_OFFSET_LB_THETA1;
+    float lb_theta2 = YERTLE_OFFSET_LB_THETA2;
+    float lb_theta3 = YERTLE_OFFSET_LB_THETA3;
 
-    float rb_theta1 = -116;
-    float rb_theta2 = -66;
-    float rb_theta3 = 0;
+    float rb_theta1 = YERTLE_OFFSET_RB_THETA1;
+    float rb_theta2 = YERTLE_OFFSET_RB_THETA2;
+    float rb_theta3 = YERTLE_OFFSET_RB_THETA3;
   } servoOffsets;
 };
 
@@ -169,7 +187,14 @@ public:
 private:
   void DecodeInputString(String InputString);
   String parseString(String data, char separator, int index);
-  
+  void readSerialLine();
+  void beginWiFi();
+  void serviceWiFi();
+  void printBanner();
+  void printHelp();
+  void printStatus();
+  String serialLine;
+  unsigned long lastWiFiAttempt = 0;
 };
 
 class SensorClass {
