@@ -13,20 +13,6 @@ app, a new walking gait, and a simulator that runs the same leg maths as the rob
 
 ---
 
-## Build progress
-
-- [x] Parts 3D printed
-- [x] Frame and legs assembled
-- [x] Firmware: serial bring-up console, compiles for the ESP32
-- [x] Control app, trot gait and simulator
-- [ ] Electronics wired (ESP32, PCA9685 servo driver, MPU9250 IMU, power)
-- [ ] Servos zeroed for this build
-- [ ] First steps on the real robot
-- [ ] WiFi control
-- [ ] Balance tuning
-
----
-
 ## How it works
 
 The PC is the brain and the robot follows. The control app generates the walk, the body pose and
