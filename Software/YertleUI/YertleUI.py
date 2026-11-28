@@ -51,6 +51,7 @@ DEFAULT_ANGLES = (0.0, 0.0, kin.THETA3_LIMITS[0])
 NUM = r"[-+]?\d+(?:\.\d+)?"
 RE_ROT = re.compile(r"^r (%s) (%s) (%s)" % (NUM, NUM, NUM))
 RE_MAG = re.compile(r"^m (%s) (%s) (%s)" % (NUM, NUM, NUM))
+RE_IMU_READING = re.compile(r"^\[imu\] rot xyz: (%s) (%s) (%s)\s+mag xyz: (%s) (%s) (%s)" % ((NUM,) * 6))
 RE_IMU_CONFIG = re.compile(r"^c((?: %s){12}) ewq" % NUM)
 RE_PWM = re.compile(r"^PWM values:((?: \d+){12})")
 
@@ -184,6 +185,7 @@ class YertleApp:
         self._manual_dirty = False
         self._last_warning = ""
         self._error_seen = set()
+        self._widget_state = {}
 
         self._build_vars(pid_cfg)
         self._build_layout()
@@ -604,8 +606,8 @@ class YertleApp:
             y_out = self.pid_y(pitch)
             rotation[2] += x_out
             rotation[1] += y_out
-            self.lbl_pid_x.configure(text="roll %+6.1f°  ->  correction %+5.1f°" % (roll, x_out))
-            self.lbl_pid_y.configure(text="pitch %+6.1f°  ->  correction %+5.1f°" % (pitch, y_out))
+            self._set(self.lbl_pid_x, text="roll %+6.1f°  ->  correction %+5.1f°" % (roll, x_out))
+            self._set(self.lbl_pid_y, text="pitch %+6.1f°  ->  correction %+5.1f°" % (pitch, y_out))
 
         translation = [v.get() for v in self.v_body_t]
         feet = kin.body_pose_to_feet(translation, rotation, offsets)
@@ -613,12 +615,12 @@ class YertleApp:
 
         c = self.gait.cmd
         if self.stopped:
-            self.lbl_drive.configure(text="STOPPED", foreground=COLORS["bad"])
+            self._set(self.lbl_drive, text="STOPPED", foreground=COLORS["bad"])
         elif self.gait.walking:
-            self.lbl_drive.configure(text="walking", foreground=COLORS["ok"])
+            self._set(self.lbl_drive, text="walking", foreground=COLORS["ok"])
         else:
-            self.lbl_drive.configure(text="standing", foreground=COLORS["text"])
-        self.lbl_drive_cmd.configure(text="forward %+.2f   sideways %+.2f   turn %+.2f" % (c[0], c[1], c[2]))
+            self._set(self.lbl_drive, text="standing", foreground=COLORS["text"])
+        self._set(self.lbl_drive_cmd, text="forward %+.2f   sideways %+.2f   turn %+.2f" % (c[0], c[1], c[2]))
 
     def _output_feet(self, feet, force=False):
         # Never send a foot somewhere the leg cannot reach.
@@ -668,6 +670,11 @@ class YertleApp:
             yaw, pitch, roll = (float(v) for v in m.groups())
             self.imu.update(yaw=yaw, pitch=pitch, roll=roll, last=time.monotonic())
             return
+        m = RE_IMU_READING.match(text)
+        if m:
+            yaw, pitch, roll, mx, my, mz = (float(v) for v in m.groups())
+            self.imu.update(yaw=yaw, pitch=pitch, roll=roll, mag=(mx, my, mz), last=time.monotonic())
+            return
         m = RE_MAG.match(text)
         if m:
             self.imu["mag"] = tuple(float(v) for v in m.groups())
@@ -697,6 +704,7 @@ class YertleApp:
         self.root.after(250, self._status_tick)
 
     def _refresh_status(self):
+        self._poll_imu()
         bits = []
         bits.append("● USB %s" % (self.serial.port if self.serial.connected else "off"))
         bits.append("● WiFi %s" % ("robot online" if self.udp.online else "no robot"))
@@ -707,18 +715,39 @@ class YertleApp:
             bits.append("· STOPPED")
         mode = {"pose": "walk/pose", "feet": "foot sliders", "servos": "servo sliders"}[self.mode]
         bits.append("· mode: " + mode)
-        self.lbl_links.configure(text="   ".join(bits),
+        self._set(self.lbl_links, text="   ".join(bits),
                                  foreground=COLORS["bad"] if self.stopped else COLORS["text"])
 
         roll, pitch = self._imu_roll_pitch()
         src = "sim" if self.sim and self.sim.alive else ("robot" if time.monotonic() - self.imu["last"] < 2 else None)
-        self.lbl_imu.configure(text=("roll %+.1f°   pitch %+.1f°  (%s)" % (roll, pitch, src)) if src else "no IMU data")
-        self.lbl_imu_source.configure(text="IMU source: " + (src or "none yet"))
+        self._set(self.lbl_imu, text=("roll %+.1f°   pitch %+.1f°  (%s)" % (roll, pitch, src)) if src else "no IMU data")
+        self._set(self.lbl_imu_source, text="IMU source: " + (src or "none yet"))
 
         if time.monotonic() - self.imu["last"] < 2:
             mx, my, mz = self.imu["mag"]
-            self.lbl_imu_live.configure(text=("yaw   %+8.2f°\npitch %+8.2f°\nroll  %+8.2f°\nmag   %.1f  %.1f  %.1f"
+            self._set(self.lbl_imu_live, text=("yaw   %+8.2f°\npitch %+8.2f°\nroll  %+8.2f°\nmag   %.1f  %.1f  %.1f"
                                               % (self.imu["yaw"], self.imu["pitch"], self.imu["roll"], mx, my, mz)))
+
+    def _poll_imu(self):
+        """Over USB the firmware only answers 'i', so ask for it while the IMU tab is open."""
+        if not self.serial.connected or (self.sim and self.sim.alive):
+            return
+        try:
+            on_imu_tab = self.tabs.tab(self.tabs.select(), "text") == "IMU"
+        except tk.TclError:
+            return
+        if on_imu_tab:
+            self.serial.send("i")
+
+    def _set(self, widget, **options):
+        """Configure a widget only when something changed.
+
+        Reconfiguring labels 50 times a second makes Tk on macOS redraw
+        constantly, and clicks that land mid-redraw get lost.
+        """
+        if self._widget_state.get(widget) != options:
+            self._widget_state[widget] = options
+            widget.configure(**options)
 
     def _set_warning(self, text):
         if text != self._last_warning:
@@ -835,8 +864,8 @@ class YertleApp:
     def _balance_toggled(self):
         self.reset_pid()
         if not self.v_balance.get():
-            self.lbl_pid_x.configure(text="")
-            self.lbl_pid_y.configure(text="")
+            self._set(self.lbl_pid_x, text="")
+            self._set(self.lbl_pid_y, text="")
 
     def save_pid(self):
         self.settings.set_section("PID_CONFIG", {k: self.v_pid[k].get() for k in PID_KEYS})
