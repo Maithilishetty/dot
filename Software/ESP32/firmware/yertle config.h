@@ -52,34 +52,52 @@
 // standard fast-mode rate and a far better starting point for bring-up.
 #define YERTLE_I2C_HZ 400000
 
-// Pulse-width clamp, in PCA9685 counts at YERTLE_PWM_HZ. A wrong offset can
-// otherwise push the sum negative, wrap the unsigned register and command a
-// wild angle. 0 is passed through untouched - it means "no pulse".
-#define YERTLE_PWM_HZ 200
+// Servo frame rate. Every pulse width in this firmware (offsets, the clamp,
+// `s` commands, `p` output, YertleUI) is in "counts at 200 Hz" - about 1.22 us
+// each, 1200 = centre - whatever rate the PCA9685 actually runs at; the
+// conversion happens when a channel is written. Yertle's servos ran at 200 Hz,
+// but analog servos such as the MG996R oscillate violently at that rate under
+// load, so dot uses the standard 50 Hz.
+#define YERTLE_PWM_HZ 50
+
+// Pulse-width clamp, in counts at 200 Hz. A wrong offset can otherwise push
+// the sum negative, wrap the unsigned register and command a wild angle.
+// 0 is passed through untouched - it means "no pulse".
 #define YERTLE_PWM_MIN 250
 #define YERTLE_PWM_MAX 2150
 
+// Servo turning direction. Servo brands disagree on which way a longer pulse
+// turns the horn. Yertle's servos turn one way; the MG996R used on dot turns
+// the other, so every joint's direction flag is inverted. Set to 0 for servos
+// that match the original Yertle build.
+#define YERTLE_SERVO_REVERSE 1
+
 // ---------------------------------------------------------------------------
-// Servo zero offsets, in PCA9685 counts
+// Servo zero offsets, in counts at 200 Hz: the pulse at which each joint sits
+// at its zero angle, minus 1200.
+//   theta1 (shoulder): leg hanging straight down, seen from the front
+//   theta2 (femur):    upper leg straight down, seen from the side
+//   theta3 (tibia):    lower leg horizontal, pointing to the front end
 //
-// THESE ARE THE ORIGINAL AUTHOR'S VALUES AND WILL NOT SUIT ANOTHER BUILD.
-// Re-zero them for this robot before attaching the legs - see the bring-up
-// procedure in Software/README.md.
+// Measured on dot 2026-11-29 with the `s` command, one servo at a time. Re-zero
+// if a horn is removed or a servo replaced - see Software/README.md.
+// (Yertle's original values: lf -62 9 0, rf 17 -144 0, lb -45 -88 66,
+//  rb -116 -66 0.)
 // ---------------------------------------------------------------------------
-#define YERTLE_OFFSET_LF_THETA1 -62
-#define YERTLE_OFFSET_LF_THETA2 9
-#define YERTLE_OFFSET_LF_THETA3 0
+#define YERTLE_OFFSET_LF_THETA1 -35
+#define YERTLE_OFFSET_LF_THETA2 35
+#define YERTLE_OFFSET_LF_THETA3 -270
 
-#define YERTLE_OFFSET_RF_THETA1 17
-#define YERTLE_OFFSET_RF_THETA2 -144
-#define YERTLE_OFFSET_RF_THETA3 0
+#define YERTLE_OFFSET_RF_THETA1 -35
+#define YERTLE_OFFSET_RF_THETA2 50
+#define YERTLE_OFFSET_RF_THETA3 180
 
-#define YERTLE_OFFSET_LB_THETA1 -45
-#define YERTLE_OFFSET_LB_THETA2 -88
-#define YERTLE_OFFSET_LB_THETA3 66
+#define YERTLE_OFFSET_LB_THETA1 40
+#define YERTLE_OFFSET_LB_THETA2 105
+#define YERTLE_OFFSET_LB_THETA3 -380
 
-#define YERTLE_OFFSET_RB_THETA1 -116
-#define YERTLE_OFFSET_RB_THETA2 -66
-#define YERTLE_OFFSET_RB_THETA3 0
+#define YERTLE_OFFSET_RB_THETA1 -45
+#define YERTLE_OFFSET_RB_THETA2 70
+#define YERTLE_OFFSET_RB_THETA3 330
 
 #endif

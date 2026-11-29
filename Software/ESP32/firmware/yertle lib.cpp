@@ -94,6 +94,18 @@ float ServoClass::filterLimits(float inputValue, float lowerLimit, float upperLi
     return inputValue;
 };
 
+// Pulse widths are handled everywhere in counts at 200 Hz (see YERTLE_PWM_HZ in
+// yertle config.h); these convert to and from the PCA9685's real register value.
+static void writeChannel(int channel, uint16_t counts200) {
+  uint32_t raw = ((uint32_t)counts200 * YERTLE_PWM_HZ + 100) / 200;
+  ServoDriver.set_channel_value(channel, (uint16_t)raw);
+}
+
+static uint16_t readChannel(int channel) {
+  uint32_t raw = ServoDriver.get_channel_value(channel);
+  return (uint16_t)((raw * 200 + YERTLE_PWM_HZ / 2) / YERTLE_PWM_HZ);
+}
+
 // Keep a pulse width inside something a servo can survive. A wrong offset can
 // otherwise drive the sum negative, wrap the unsigned register and command a
 // wild angle. 0 passes through untouched - it means "no pulse".
@@ -106,8 +118,10 @@ uint16_t ServoClass::clampPWM(long pwm) {
 
 // Set servo angle.
 void ServoClass::setAngle(int id, float angle, bool direction, float lowerLimit, float upperLimit, float offset) {
-
-  ServoDriver.set_channel_value(id, clampPWM((long)offset + angleToPWM(direction, +filterLimits(angle, lowerLimit, upperLimit))));
+  // YERTLE_SERVO_REVERSE flips every joint at once for servos that turn the
+  // other way from the original build's (see yertle config.h).
+  bool dir = YERTLE_SERVO_REVERSE ? !direction : direction;
+  writeChannel(id, clampPWM((long)offset + angleToPWM(dir, +filterLimits(angle, lowerLimit, upperLimit))));
 }
 
 // Drive one channel straight to a pulse width, bypassing IK, limits and
@@ -118,7 +132,7 @@ void ServoClass::setChannelRaw(int channel, int pwm) {
     return;
   }
   uint16_t value = clampPWM(pwm);
-  ServoDriver.set_channel_value(channel, value);
+  writeChannel(channel, value);
   Serial.println("[servo] channel " + String(channel) + " = " + String(value));
 }
 
@@ -156,18 +170,18 @@ void ServoClass::killServos() {
 // trailing newline is what lets its reader thread pick the line up at all.
 void ServoClass::sendPWMData() {
   String val[12];
-  val[0] = ServoDriver.get_channel_value(servoId.lf_theta1);
-  val[1] = ServoDriver.get_channel_value(servoId.lf_theta2);
-  val[2] = ServoDriver.get_channel_value(servoId.lf_theta3);
-  val[3] = ServoDriver.get_channel_value(servoId.rf_theta1);
-  val[4] = ServoDriver.get_channel_value(servoId.rf_theta2);
-  val[5] = ServoDriver.get_channel_value(servoId.rf_theta3);
-  val[6] = ServoDriver.get_channel_value(servoId.lb_theta1);
-  val[7] = ServoDriver.get_channel_value(servoId.lb_theta2);
-  val[8] = ServoDriver.get_channel_value(servoId.lb_theta3);
-  val[9] = ServoDriver.get_channel_value(servoId.rb_theta1);
-  val[10] = ServoDriver.get_channel_value(servoId.rb_theta2);
-  val[11] = ServoDriver.get_channel_value(servoId.rb_theta3);
+  val[0] = readChannel(servoId.lf_theta1);
+  val[1] = readChannel(servoId.lf_theta2);
+  val[2] = readChannel(servoId.lf_theta3);
+  val[3] = readChannel(servoId.rf_theta1);
+  val[4] = readChannel(servoId.rf_theta2);
+  val[5] = readChannel(servoId.rf_theta3);
+  val[6] = readChannel(servoId.lb_theta1);
+  val[7] = readChannel(servoId.lb_theta2);
+  val[8] = readChannel(servoId.lb_theta3);
+  val[9] = readChannel(servoId.rb_theta1);
+  val[10] = readChannel(servoId.rb_theta2);
+  val[11] = readChannel(servoId.rb_theta3);
   Serial.println("PWM values: " + val[0] + " " + val[1] + " " + val[2] + " " + val[3] + " " + val[4] + " " + val[5] + " " + val[6] + " " + val[7] + " " + val[8] + " " + val[9] + " " + val[10] + " " + val[11]);
   Serial.println("[servo] order: lf1 lf2 lf3 rf1 rf2 rf3 lb1 lb2 lb3 rb1 rb2 rb3");
 }

@@ -97,20 +97,30 @@ supply. Nothing else will work until it answers.
 
 ### 4. Zero the servos
 
-**The offsets shipped in `yertle config.h` are the original author's and will not suit
-another build.** Get them right with the legs detached, one servo at a time.
+**The offsets in `yertle config.h` are measured on dot and will not suit another
+build.** Zero one servo at a time, with every other channel off and the robot propped
+up so the feet hang free. Check every horn has its centre screw first - a horn without
+one slips on the spline and the zero wanders.
 
 The board boots with every channel unpowered (`YERTLE_START_IN_DEFAULT_POSE 0`), so
 nothing moves until you ask it to.
 
 For each of the twelve channels:
 
-1. Command the zero angle: `s <channel> 1200`. 1200 counts is what an angle of 0 deg
+1. Command the centre: `s <channel> 1200`. 1200 counts is what an angle of 0 deg
    maps to, in both servo directions.
-2. Nudge until the horn sits at its true mechanical zero: `s <channel> 1240`,
-   `s <channel> 1180`, and so on. The clamp keeps you inside 250..2150 counts.
-3. Note the value that looks square. The offset for that joint is **that value minus
-   1200**.
+2. Nudge until the joint sits at its zero: `s <channel> 1240`, `s <channel> 1180`, and
+   so on (about 9 counts per degree). The zeros are:
+   - **shoulder (theta1):** leg hanging straight down, seen from the front
+   - **femur (theta2):** upper leg straight down, seen from the side
+   - **tibia (theta3):** lower leg horizontal, pointing to the front end. The knee
+     linkage cannot straighten the leg fully, so this is the reference to use.
+3. Note the value. The offset for that joint is **that value minus 1200**. If it is
+   more than about 150 counts from 1200, refit the horn a spline tooth or two closer
+   instead - otherwise the joint runs out of travel.
+
+If a servo hums without moving, it is pushing against a stop: send `s <channel> 0`
+straight away.
 
 Channel map:
 
@@ -124,8 +134,14 @@ Write the twelve results into `YERTLE_OFFSET_*` in `yertle config.h` and reflash
 `d` should square all twelve joints up at once. `p` prints the live PWM of every
 channel, and `k` cuts all pulses if something looks wrong.
 
-> At 200 Hz one count is about 1.22 us, so 1200 counts is a ~1.46 ms pulse and the
-> 250..2150 clamp is roughly 0.30..2.62 ms.
+Then check the directions before anything else: `a 0 -55 35 0 -55 35 0 -55 35 0 -55 35`
+is the standing shape - every upper leg angled back, every lower leg forward, each foot
+roughly under its shoulder. If every joint goes the wrong way, flip
+`YERTLE_SERVO_REVERSE` (servo brands disagree on direction; dot's MG996R need 1).
+
+> Pulse widths are always in "counts at 200 Hz": one count is about 1.22 us, so 1200
+> counts is a ~1.46 ms pulse and the 250..2150 clamp is roughly 0.30..2.62 ms. The
+> PCA9685 itself runs at `YERTLE_PWM_HZ` (50 Hz on dot - MG996R shake at 200 Hz).
 
 ### 5. Then the legs
 
